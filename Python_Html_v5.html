@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Emulador Python para Celular</title>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.css">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/codemirror.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/mode/python/python.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/codemirror/5.65.16/theme/monokai.min.css">
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            margin: 0;
+            padding: 10px;
+            background-color: #f0f0f0;
+            color: #333;
+        }
+        h1 {
+            text-align: center;
+            color: #007bff;
+        }
+        .editor-container {
+            margin-bottom: 10px;
+        }
+        .CodeMirror {
+            height: 200px !important;
+            border: 1px solid #ccc;
+            border-radius: 5px;
+            font-size: 14px;
+        }
+        #runButton, #clearButton {
+            display: block;
+            width: 100%;
+            padding: 10px;
+            margin-bottom: 10px;
+            border: none;
+            border-radius: 5px;
+            font-size: 16px;
+            cursor: pointer;
+            color: white;
+        }
+        #runButton {
+            background-color: #28a745;
+        }
+        #runButton:hover {
+            background-color: #218838;
+        }
+        #clearButton {
+            background-color: #dc3545;
+        }
+        #clearButton:hover {
+            background-color: #c82333;
+        }
+        #output {
+            width: 100%;
+            height: 300px;
+            padding: 10px;
+            border: 1px solid #ccc;
+            border-radius: 5px;
+            background-color: white;
+            font-family: monospace;
+            font-size: 12px;
+            overflow-y: auto;
+            white-space: pre-wrap;
+            box-sizing: border-box;
+        }
+        #status {
+            text-align: center;
+            margin: 10px 0;
+            font-style: italic;
+        }
+        @media (max-width: 600px) {
+            .CodeMirror {
+                font-size: 12px;
+            }
+            h1 {
+                font-size: 18px;
+            }
+        }
+    </style>
+</head>
+<body>
+    <h1>Emulador Python no Celular</h1>
+    <p style="text-align: center;">Digite seu código Python abaixo e clique em "Executar". Pandas instalado – todos os avisos de depreciação suprimidos!</p>
+    
+    <div class="editor-container">
+        <textarea id="editor">import pandas as pd
+data = {'Nome': ['Ana', 'João'], 'Idade': [25, 30]}
+df = pd.DataFrame(data)
+print(df)</textarea>
+    </div>
+    
+    <button id="runButton">Executar</button>
+    <button id="clearButton">Limpar Cache e Temporários</button>
+    
+    <div id="status">Carregando Pyodide...</div>
+    
+    <div id="output"></div>
+
+    <script src="https://cdn.jsdelivr.net/pyodide/v0.26.1/full/pyodide.js"></script>
+    <script>
+        let pyodide;
+        let output = document.getElementById('output');
+        let status = document.getElementById('status');
+        let runButton = document.getElementById('runButton');
+        let clearButton = document.getElementById('clearButton');
+
+        // Configurar CodeMirror para destaque de sintaxe Python
+        let editor = CodeMirror.fromTextArea(document.getElementById('editor'), {
+            mode: 'python',
+            theme: 'monokai',
+            lineNumbers: true,
+            indentUnit: 4,
+            tabSize: 4,
+            lineWrapping: true
+        });
+
+        async function main() {
+            status.textContent = 'Carregando Pyodide... Pode demorar na primeira vez (precisa de internet).';
+            try {
+                pyodide = await loadPyodide({
+                    indexURL: "https://cdn.jsdelivr.net/pyodide/v0.26.1/full/"
+                });
+                
+                // Instalar micropip primeiro (necessário para pacotes extras)
+                await pyodide.loadPackage('micropip');
+                const micropip = pyodide.pyimport('micropip');
+                
+                // Instalar só pandas
+                await micropip.install('pandas');
+                
+                // Suprimir todos os DeprecationWarnings (inclui o do PyArrow)
+                pyodide.runPython(`
+import warnings
+warnings.filterwarnings("ignore", category=DeprecationWarning)
+`);
+                
+                status.textContent = 'Pyodide e Pandas carregados! Avisos de depreciação suprimidos. Pronto para executar código.';
+                runButton.disabled = false;
+                clearButton.disabled = false;
+            } catch (error) {
+                status.textContent = 'Erro ao carregar Pyodide/Pandas: ' + error.message + '. Verifique internet e tente recarregar a página.';
+            }
+        }
+
+        function runCode() {
+            if (!pyodide) {
+                status.textContent = 'Pyodide não carregado ainda.';
+                return;
+            }
+
+            const code = editor.getValue();
+            output.textContent = '';
+            status.textContent = 'Executando...';
+
+            // Configurar captura de stdout de forma mais robusta
+            let stdoutCapture = `
+import sys
+from io import StringIO
+old_stdout = sys.stdout
+sys.stdout = mystdout = StringIO()
+old_stderr = sys.stderr
+sys.stderr = mystderr = StringIO()
+`;
+
+            pyodide.runPython(stdoutCapture);
+
+            try {
+                // Executar o código
+                let result = pyodide.runPython(code);
+                
+                // Capturar e restaurar stdout/stderr
+                let capturedStdout = pyodide.runPython('captured_stdout = mystdout.getvalue(); sys.stdout = old_stdout; captured_stdout');
+                let capturedStderr = pyodide.runPython('captured_stderr = mystderr.getvalue(); sys.stderr = old_stderr; captured_stderr');
+                
+                output.textContent = capturedStdout;
+                if (capturedStderr) {
+                    output.textContent += '\nAVISO/ERRO: ' + capturedStderr;
+                }
+                
+                if (result !== undefined && result !== null && result !== '') {
+                    output.textContent += '\nResultado final: ' + result.toString() + '\n';
+                }
+                
+                status.textContent = 'Execução concluída com sucesso.';
+            } catch (error) {
+                // Restaurar em caso de erro
+                pyodide.runPython('sys.stdout = old_stdout; sys.stderr = old_stderr');
+                output.textContent = 'Erro: ' + error.message + '\n';
+                status.textContent = 'Erro na execução.';
+            }
+        }
+
+        function clearCache() {
+            if (confirm('Isso limpará o cache local, armazenamento temporário e recarregará a página. Confirma? (Para cache completo do navegador, use as configurações do app).')) {
+                localStorage.clear();
+                sessionStorage.clear();
+                // Força reload sem cache
+                window.location.reload(true);
+            }
+        }
+
+        runButton.addEventListener('click', runCode);
+        clearButton.addEventListener('click', clearCache);
+        runButton.disabled = true;
+        clearButton.disabled = true;
+
+        // Iniciar carregamento
+        main();
+    </script>
+</body>
+</html>
